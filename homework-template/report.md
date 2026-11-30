@@ -4,16 +4,21 @@
 
 ## 解題說明
 
-本題採用物件導向的概念，將多項式拆解為兩個類別： 代表單項式 與 代表多項式。
-注{Term 類別：包含兩個私有成員，分別為係數 coef（浮點數）與指數 exp（整數）}
+節點結構（ChainNode）：每個節點包含整數係數 coef、整數次方 exp（依嚴格遞減排列），以及指向下一個節點的指標 link。
 
-使用動態陣列Term *termArray來儲存所有非零項，藉此節省記憶體空間。
+標頭節點（Header Node）：空多項式的 head->link 會指向自己，形成循環結構，避免操作時頻繁判斷 nullptr，統一邊界條件處理。
 
-維護 capacit（陣列容量）與 terms（實際非零項數量）來進行動態擴容管理。
+可用空間串列（Available Space List，若有實作加分項）：透過全域或靜態指標維護回收的節點鏈結串列，搭配 GetNode() 與 RetNode() 機制，在解構或清除多項式時將整條串列直接掛回備用串列中重複利用，以 $O(1)$ 時間完成多項式刪除，減少動態配置記憶體的系統開銷。
 
-多項式加法類似合併排序的概念，同時走訪兩個多項式的termArray。
+輸入與輸出（operator>> / operator<<）：依循外部表示法 n, c1, e1, ..., cn, en 讀取項數與成對的係數、次方，自動過濾係數為 0 的項次並串接成循環串列；輸出時走訪串列計算有效項數後依序印出。
 
-多項式乘法運用分配律，將第一個多項式的每一項分別與第二個多項式的每一項相乘。
+記憶體管理（Big Three）：實作複製建構子、指定運算子（operator=） 與解構子（~Polynomial），進行深拷貝（Deep Copy）並防止自我賦值（Self-Assignment），確保物件生命週期結束時正確釋放或回收所有節點。
+
+多項式加減法（operator+ / operator-）：採用類似 Merge Sort 的雙指標同步走訪策略（時間複雜度 O(m + n)）。比對兩多項式當前節點的 exp：次方較大者直接複製進結果串列；次方相同時將係數相加減，若結果不為 0 則建立新節點。
+
+多項式乘法（operator*）：以雙層迴圈走訪兩個多項式，將各項係數相乘、次方相加，再透過已實作的加法運算子將各輪乘積累加並合併同類項。
+
+代入求值（Evaluate）：走訪串列中的每個非零項次，計算 c_i \times x^{e_i} 並累加回傳最終數值。
 
 ### 解題策略
 
@@ -73,175 +78,261 @@
 以下為主要程式碼：
 
 ```cpp
-#include<iostream>
+#include <iostream>
+
 using namespace std;
+
+// 前置宣告
 class Polynomial;
-ostream& operator<<(ostream& os, const Polynomial& poly);
-istream& operator>>(istream& is, Polynomial& poly);
-class Term
-{
-	friend Polynomial;
-	friend ostream& operator<<(ostream& os, const Polynomial& poly);
-	friend istream& operator>>(istream& is, Polynomial& poly);
+
+class ChainNode {
+    friend class Polynomial;
+    friend istream& operator>>(istream& is, Polynomial& x);
+    friend ostream& operator<<(ostream& os, const Polynomial& x);
 private:
-	float coef;
-	int exp;
-};
-class Polynomial
-{
-	Term* termArray;
-	int capacity;
-	int terms;
+    int coef; // 係數
+    int exp;  // 次方
+    ChainNode* link; // 指向下一個節點
 public:
-	Polynomial() :capacity(2), terms(0)
-	{
-		termArray = new Term[capacity];
-	}
-	~Polynomial()
-	{
-		delete[] termArray;
-	}
-	Polynomial(const Polynomial& other)
-	{
-		capacity = other.capacity;
-		terms = other.terms;
-		termArray = new Term[capacity];
-		for (int i = 0; i < terms; i++) {
-			termArray[i] = other.termArray[i];
-		}
-	}
-	Polynomial& operator=(const Polynomial& other) {
-		if (this == &other) return *this; 
-
-		delete[] termArray; 
-
-		capacity = other.capacity;
-		terms = other.terms;
-		termArray = new Term[capacity];
-		for (int i = 0; i < terms; i++) {
-			termArray[i] = other.termArray[i];
-		}
-		return *this;
-	}
-	Polynomial add(const Polynomial& poly) const
-	{
-		Polynomial c;
-		int aPos = 0, bPos = 0;
-		while ((aPos < terms) && (bPos < poly.terms))
-		{
-			if (termArray[aPos].exp == poly.termArray[bPos].exp)
-			{
-				float sum = termArray[aPos].coef + poly.termArray[bPos].coef;
-				if (sum != 0)
-				{
-					c.NewTerm(sum, termArray[aPos].exp);
-				}
-				aPos++;
-				bPos++;
-			}
-			else if (termArray[aPos].exp < poly.termArray[bPos].exp)
-			{
-				c.NewTerm(poly.termArray[bPos].coef, poly.termArray[bPos].exp);
-				bPos++;
-			}
-			else
-			{
-				c.NewTerm(termArray[aPos].coef, termArray[aPos].exp);
-				aPos++;
-			}
-		}
-		for (; aPos < terms; aPos++)
-		{
-			c.NewTerm(termArray[aPos].coef, termArray[aPos].exp);
-		}
-		for (; bPos < poly.terms; bPos++)
-		{
-			c.NewTerm(poly.termArray[bPos].coef, poly.termArray[bPos].exp);
-		}
-		return c;
-	}
-	Polynomial Mult(const Polynomial& poly) const
-	{
-		Polynomial c;
-		for (int i = 0; i < terms; i++)
-		{
-			Polynomial temp;
-			for (int j = 0; j < poly.terms; j++)
-			{
-				float newCoef = termArray[i].coef * poly.termArray[j].coef;
-				int newExp = termArray[i].exp + poly.termArray[j].exp;
-				temp.NewTerm(newCoef, newExp);
-			}
-			c = c.add(temp);
-		}
-		return c;
-	}
-	float Eval(float f) 
-    {
-		float result = 0;
-		for (int i = 0; i < terms; i++) {
-			result += termArray[i].coef * pow(f, termArray[i].exp);
-		}
-		return result;
-	}
-	void NewTerm(float theCoef, int theExp)
-	{
-		if (terms == capacity)
-		{
-			capacity *= 2;
-			Term* temp = new Term[capacity];
-			for (int i = 0; i < terms; i++)
-			{
-				temp[i] = termArray[i];
-			}
-			delete[] termArray;
-			termArray = temp;
-		}
-		termArray[terms].coef = theCoef;
-		termArray[terms].exp = theExp;
-		terms++;
-	}
-	friend istream& operator>>(istream& is, Polynomial& poly) {
-		int num;
-		cout << "輸入非零項數量: ";
-		is >> num;
-		for (int i = 0; i < num; i++) {
-			float c;
-			int e;
-			cout << "輸入第 " << i + 1 << " 項的係數: ";
-			is >> c;
-			cout << "輸入第 " << i + 1 << " 項的指數: ";
-			is >> e;
-			poly.NewTerm(c, e);
-		}
-		return is;
-	}
-	friend ostream& operator<<(ostream& os, const Polynomial& poly) {
-		for (int i = 0; i < poly.terms; i++) {
-			os << poly.termArray[i].coef << "x^" << poly.termArray[i].exp;
-			if (i < poly.terms - 1 && poly.termArray[i + 1].coef > 0) 
-			{
-				os << " + ";
-			}
-			else if (i < poly.terms - 1) {
-				os << " ";
-			}
-		}
-		return os;
-	}
+    ChainNode(int c = 0, int e = 0, ChainNode* l = nullptr)
+        : coef(c), exp(e), link(l) {
+    }
 };
-int main()
-{
-	Polynomial p1, p2;
-	cout << "輸入第一個多項式: " << endl;
-	cin >> p1;
-	cout << "輸入第二個多項式: " << endl;
-	cin >> p2;
-	cout << "P1 = " << p1 << endl;
-	cout << "P2 = " << p2 << endl;
-	cout << "P1 + P2 = " << p1.add(p2) << endl;
-	cout << "P1 * P2 = " << p1.Mult(p2) << endl;
-	return 0;
+
+class Polynomial {
+private:
+    ChainNode* head; // 循環鏈結串列的 Header Node
+
+public:
+    // 預設建構子：建立帶有 Header Node 的空多項式 (exp = -1 常用作標頭識別)
+    Polynomial() {
+        head = new ChainNode(0, -1, nullptr);
+        head->link = head; // 形成循環
+    }
+
+    // (c) 複製建構子 (Deep Copy)
+    Polynomial(const Polynomial& a) {
+        head = new ChainNode(0, -1, nullptr);
+        head->link = head;
+
+        ChainNode* destLast = head;
+        ChainNode* srcCurrent = a.head->link;
+        while (srcCurrent != a.head) {
+            ChainNode* newNode = new ChainNode(srcCurrent->coef, srcCurrent->exp, head);
+            destLast->link = newNode;
+            destLast = newNode;
+            srcCurrent = srcCurrent->link;
+        }
+    }
+
+    // (d) 指定運算子 operator=
+    const Polynomial& operator=(const Polynomial& a) {
+        if (this == &a) return *this; // 避免自我賦值
+
+        // 清空當前內容
+        ChainNode* current = head->link;
+        while (current != head) {
+            ChainNode* temp = current;
+            current = current->link;
+            delete temp;
+        }
+        head->link = head;
+
+        // 複製 a 的內容
+        ChainNode* destLast = head;
+        ChainNode* srcCurrent = a.head->link;
+        while (srcCurrent != a.head) {
+            ChainNode* newNode = new ChainNode(srcCurrent->coef, srcCurrent->exp, head);
+            destLast->link = newNode;
+            destLast = newNode;
+            srcCurrent = srcCurrent->link;
+        }
+        return *this;
+    }
+
+    // (e) 解構子
+    ~Polynomial() {
+        ChainNode* current = head->link;
+        while (current != head) {
+            ChainNode* temp = current;
+            current = current->link;
+            delete temp;
+        }
+        delete head;
+    }
+
+    // (f) 多項式加法
+    Polynomial operator+(const Polynomial& b) const {
+        Polynomial c;
+        ChainNode* pA = head->link;
+        ChainNode* pB = b.head->link;
+        ChainNode* pC = c.head;
+
+        while (pA != head && pB != b.head) {
+            if (pA->exp == pB->exp) {
+                int sumCoef = pA->coef + pB->coef;
+                if (sumCoef != 0) {
+                    ChainNode* newNode = new ChainNode(sumCoef, pA->exp, c.head);
+                    pC->link = newNode;
+                    pC = newNode;
+                }
+                pA = pA->link;
+                pB = pB->link;
+            }
+            else if (pA->exp > pB->exp) {
+                ChainNode* newNode = new ChainNode(pA->coef, pA->exp, c.head);
+                pC->link = newNode;
+                pC = newNode;
+                pA = pA->link;
+            }
+            else {
+                ChainNode* newNode = new ChainNode(pB->coef, pB->exp, c.head);
+                pC->link = newNode;
+                pC = newNode;
+                pB = pB->link;
+            }
+        }
+
+        // 複製剩餘項
+        while (pA != head) {
+            ChainNode* newNode = new ChainNode(pA->coef, pA->exp, c.head);
+            pC->link = newNode;
+            pC = newNode;
+            pA = pA->link;
+        }
+        while (pB != b.head) {
+            ChainNode* newNode = new ChainNode(pB->coef, pB->exp, c.head);
+            pC->link = newNode;
+            pC = newNode;
+            pB = pB->link;
+        }
+
+        return c;
+    }
+
+    // (g) 多項式減法
+    Polynomial operator-(const Polynomial& b) const {
+        Polynomial negB;
+        ChainNode* destLast = negB.head;
+        ChainNode* srcCurrent = b.head->link;
+        while (srcCurrent != b.head) {
+            ChainNode* newNode = new ChainNode(-srcCurrent->coef, srcCurrent->exp, negB.head);
+            destLast->link = newNode;
+            destLast = newNode;
+            srcCurrent = srcCurrent->link;
+        }
+        return (*this) + negB;
+    }
+
+    // (h) 多項式乘法
+    Polynomial operator*(const Polynomial& b) const {
+        Polynomial result;
+        for (ChainNode* pA = head->link; pA != head; pA = pA->link) {
+            Polynomial temp;
+            ChainNode* pTemp = temp.head;
+            for (ChainNode* pB = b.head->link; pB != b.head; pB = pB->link) {
+                int c = pA->coef * pB->coef;
+                int e = pA->exp + pB->exp;
+                if (c != 0) {
+                    ChainNode* newNode = new ChainNode(c, e, temp.head);
+                    pTemp->link = newNode;
+                    pTemp = newNode;
+                }
+            }
+            result = result + temp;
+        }
+        return result;
+    }
+
+    // (i) 數值代入求值
+    float Evaluate(float x) const {
+        float total = 0;
+        ChainNode* current = head->link;
+        while (current != head) {
+            // 計算 x^exp
+            float termVal = current->coef;
+            for (int i = 0; i < current->exp; ++i) {
+                termVal *= x;
+            }
+            // 若次方為負可額外處理，此處依作業預設次方為非負整數
+            total += termVal;
+            current = current->link;
+        }
+        return total;
+    }
+
+    // (a) 輸入運算子
+    friend istream& operator>>(istream& is, Polynomial& x) {
+        int n;
+        if (!(is >> n)) return is;
+
+        // 清空舊節點
+        ChainNode* current = x.head->link;
+        while (current != x.head) {
+            ChainNode* temp = current;
+            current = current->link;
+            delete temp;
+        }
+        x.head->link = x.head;
+
+        ChainNode* last = x.head;
+        for (int i = 0; i < n; ++i) {
+            int c, e;
+            is >> c >> e;
+            if (c != 0) {
+                ChainNode* newNode = new ChainNode(c, e, x.head);
+                last->link = newNode;
+                last = newNode;
+            }
+        }
+        return is;
+    }
+
+    // (b) 輸出運算子
+    friend ostream& operator<<(ostream& os, const Polynomial& x) {
+        int count = 0;
+        ChainNode* current = x.head->link;
+        while (current != x.head) {
+            count++;
+            current = current->link;
+        }
+
+        os << count;
+        current = x.head->link;
+        while (current != x.head) {
+            os << " " << current->coef << " " << current->exp;
+            current = current->link;
+        }
+        return os;
+    }
+};
+
+int main() {
+    Polynomial p1, p2;
+
+    cout << "請輸入第一個多項式 (格式: 項數 係數1 次方1 係數2 次方2 ...): \n";
+    cin >> p1; // 例如輸入: 2 3 2 5 0  代表 3x^2 + 5
+
+    cout << "請輸入第二個多項式: \n";
+    cin >> p2; // 例如輸入: 2 2 2 1 1  代表 2x^2 + x
+
+    cout << "\n--- 測試結果 ---" << endl;
+    cout << "P1: " << p1 << endl;
+    cout << "P2: " << p2 << endl;
+
+    Polynomial p3 = p1 + p2;
+    cout << "P1 + P2 = " << p3 << endl;
+
+    Polynomial p4 = p1 - p2;
+    cout << "P1 - P2 = " << p4 << endl;
+
+    Polynomial p5 = p1 * p2;
+    cout << "P1 * P2 = " << p5 << endl;
+
+    float xVal = 2.0f;
+    cout << "當 x = " << xVal << " 時，P1(x) 的值為: " << p1.Evaluate(xVal) << endl;
+
+    return 0;
 }
 ```
 
